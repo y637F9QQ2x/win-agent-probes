@@ -51,9 +51,11 @@
         against the module for this release.
 
     Programs and modules. In an elevated session, AccessChk is started only from
-    -AccessChkPath (PATH is not searched, because it can include folders that a standard
-    user can write), and NtObjectManager is imported only from the PowerShell
-    installation directory ($PSHOME) or from Program Files.
+    -AccessChkPath or from %ProgramFiles%\Sysinternals, which only administrators can
+    change (PATH is not searched, because it can include folders that a standard user can
+    write), and NtObjectManager is imported only from the PowerShell installation
+    directory ($PSHOME) or from Program Files. When only -NamedPipe, -Device, -AlpcPort or
+    -ObjectDirectory is given and NtObjectManager cannot be used, ok is false.
 
     State changes: AccessChk is started with -accepteula, which records the acceptance of
     the Sysinternals license in the registry of the current user
@@ -115,8 +117,9 @@
     Maximum number of data rows. Default: 5000.
 
 .PARAMETER AccessChkPath
-    Path to accesschk64.exe or accesschk.exe. Default when not elevated: the first one
-    found on PATH. Required in an elevated session.
+    Path to accesschk64.exe or accesschk.exe. Default: the first one found on PATH (not
+    in an elevated session), then accesschk64.exe and accesschk.exe in
+    %ProgramFiles%\Sysinternals.
 
 .PARAMETER SummaryOnly
     Return the summary with an empty data array.
@@ -700,7 +703,7 @@ try {
     $useAccessChk = ($filePaths.Count -gt 0) -or ($registryKeys.Count -gt 0) -or ($serviceNames.Count -gt 0) -or [bool]$Process
     $useNt = [bool]$NamedPipe -or [bool]$Device -or [bool]$AlpcPort -or ($objectDirectories.Count -gt 0)
     if (-not $useAccessChk -and -not $useNt) {
-        throw 'Select at least one category: -FilePath, -RegistryKey, -Service, -Process, -NamedPipe, -Device, -AlpcPort or -ObjectDirectory.'
+        throw 'Select at least one category: -FilePath, -RegistryKey, -Service, -Process, -NamedPipe, -Device, -AlpcPort or -ObjectDirectory. Run with -Help for the parameters and examples.'
     }
     if ($MaxRows -lt 1) { throw '-MaxRows must be 1 or more.' }
     if ($ProcessId -lt 0) { throw '-ProcessId must be a process ID.' }
@@ -714,12 +717,17 @@ try {
         foreach ($target in @($filePaths) + @($registryKeys) + @($serviceNames)) {
             if (([string]$target).Trim() -match '^[-/]') { throw ('Target "{0}" must not start with "-" or "/".' -f $target) }
         }
-        $tool = Resolve-ExternalTool -Explicit $AccessChkPath -Names @('accesschk64.exe', 'accesschk.exe') -FixedPaths @() -Elevated $elevatedNow
+        # Like kd.exe in Invoke-DumpTriage, AccessChk is also looked for at a fixed path
+        # under Program Files, which only administrators can change.
+        $sysinternalsDirectory = Join-Path ([System.Environment]::GetFolderPath('ProgramFiles')) 'Sysinternals'
+        $fixedPaths = @((Join-Path $sysinternalsDirectory 'accesschk64.exe'), (Join-Path $sysinternalsDirectory 'accesschk.exe'))
+        $tool = Resolve-ExternalTool -Explicit $AccessChkPath -Names @('accesschk64.exe', 'accesschk.exe') -FixedPaths $fixedPaths -Elevated $elevatedNow
         $accessChk = $tool.Path
         if (-not $accessChk) {
             if ($AccessChkPath) { throw ('-AccessChkPath not found: {0}' -f $AccessChkPath) }
-            if ($tool.PathSkipped) { throw 'This session is elevated, so the probe does not take AccessChk from PATH (PATH can include folders that a standard user can write). Pass -AccessChkPath with the full path of accesschk64.exe, in a folder that only administrators can change.' }
-            throw 'accesschk64.exe or accesschk.exe was not found on PATH. Install Sysinternals AccessChk or pass -AccessChkPath.'
+            $download = ' Download: https://learn.microsoft.com/sysinternals/downloads/accesschk'
+            if ($tool.PathSkipped) { throw (('AccessChk was not found in {0}, and this session is elevated, so the probe does not take AccessChk from PATH (PATH can include folders that a standard user can write). Install AccessChk in {0}, or pass -AccessChkPath with the full path of accesschk64.exe in another folder that only administrators can change.' -f $sysinternalsDirectory) + $download) }
+            throw (('accesschk64.exe or accesschk.exe was not found on PATH or in {0}. Install Sysinternals AccessChk or pass -AccessChkPath.' -f $sysinternalsDirectory) + $download)
         }
         Add-Caveat 'AccessChk evaluates the named account from its group memberships; access granted only through logon-type groups such as INTERACTIVE can be missed, so "no write access" is a lower bound.'
         $account = $Principal.Trim()
@@ -759,11 +767,18 @@ try {
         $subject = 'token of the current process'
         if ($ProcessId -gt 0) { $subject = ('token of PID {0}' -f $ProcessId) }
         $ntObjectManager = $null
-        if (Get-Module -ListAvailable -Name NtObjectManager) {
-            $ntObjectManager = Import-ProbeModule -Name 'NtObjectManager' -Elevated $elevatedNow
-            if (-not $ntObjectManager) { Add-Caveat 'NtObjectManager was not imported; -NamedPipe, -Device, -AlpcPort and -ObjectDirectory were skipped.' }
-        } else {
-            Add-Caveat 'The NtObjectManager module is not installed; -NamedPipe, -Device, -AlpcPort and -ObjectDirectory were skipped.'
+        $ntInstalled = [bool](Get-Module -ListAvailable -Name NtObjectManager)
+        if ($ntInstalled) { $ntObjectManager = Import-ProbeModule -Name 'NtObjectManager' -Elevated $elevatedNow }
+        if (-not $ntObjectManager) {
+            $installHint = 'Install it from an elevated prompt with: Install-Module NtObjectManager -Scope AllUsers'
+            # Without AccessChk categories nothing would be checked, and ok:true with no
+            # rows would read as "nothing is accessible".
+            if (-not $useAccessChk) { throw ('The NtObjectManager module is needed for -NamedPipe, -Device, -AlpcPort and -ObjectDirectory and was not found (or not imported; see caveats). ' + $installHint) }
+            if ($ntInstalled) {
+                Add-Caveat 'NtObjectManager was not imported; -NamedPipe, -Device, -AlpcPort and -ObjectDirectory were skipped.'
+            } else {
+                Add-Caveat ('The NtObjectManager module is not installed; -NamedPipe, -Device, -AlpcPort and -ObjectDirectory were skipped. ' + $installHint)
+            }
         }
         if ($ntObjectManager) {
             Add-Caveat ('NtObjectManager rows are computed for the {0}, not for -Principal.' -f $subject)

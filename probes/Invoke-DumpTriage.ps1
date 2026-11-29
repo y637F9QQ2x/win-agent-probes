@@ -15,6 +15,8 @@
       kd.exe -z <dump> -y <symbol path> -logo <log> -c "!analyze -v; .bugcheck; kv; [lmv m <module>;] q"
 
     and parses the log. It does not connect to a live system. The dump is only read.
+    When the log says that kd.exe could not open the dump file (for example a file that
+    is not a dump), ok is false and error quotes that line and names the log.
 
     The log file is kept (it is the evidence for the result) and its SHA-256 is reported.
     The kd.exe console output goes to two temporary files that are deleted afterwards, so
@@ -583,7 +585,7 @@ try {
             $errorMessage = ('{0} of {1} self-test checks failed: {2}' -f $failed, $checks.Count, ($failures -join '; '))
         }
     } else {
-        if ([string]::IsNullOrWhiteSpace($Dump)) { throw '-Dump is required (or use -SelfTest).' }
+        if ([string]::IsNullOrWhiteSpace($Dump)) { throw '-Dump is required (or use -SelfTest). Run with -Help for the parameters and examples.' }
         if (-not (Test-Path -LiteralPath $Dump -PathType Leaf)) { throw ('Dump file not found: ' + $Dump) }
         if ($TimeoutSeconds -lt 30 -or $TimeoutSeconds -gt 3600) { throw '-TimeoutSeconds must be between 30 and 3600.' }
         if ($MaxRows -lt 1) { throw '-MaxRows must be 1 or more.' }
@@ -595,8 +597,8 @@ try {
         $kd = $tool.Path
         if (-not $kd) {
             if ($KdPath) { throw ('-KdPath not found: ' + $KdPath) }
-            if ($tool.PathSkipped) { throw 'kd.exe was not found in the Debugging Tools directories under Program Files, and this session is elevated, so PATH was not searched (it can include folders that a standard user can write). Pass -KdPath.' }
-            throw 'kd.exe was not found. Install the Debugging Tools for Windows (Windows SDK) or pass -KdPath.'
+            if ($tool.PathSkipped) { throw 'kd.exe was not found in the Debugging Tools directories under Program Files, and this session is elevated, so PATH was not searched (it can include folders that a standard user can write). Install the Debugging Tools for Windows (Windows SDK) or pass -KdPath. Download: https://learn.microsoft.com/windows-hardware/drivers/debugger/' }
+            throw 'kd.exe was not found. Install the Debugging Tools for Windows (Windows SDK) or pass -KdPath. Download: https://learn.microsoft.com/windows-hardware/drivers/debugger/'
         }
 
         $runDirectory = $null
@@ -668,6 +670,10 @@ try {
         }
         if ($timedOut) { throw ('kd.exe did not finish within {0} s and was stopped. Log: {1}. Console tail: {2}' -f $TimeoutSeconds, $logFull, $consoleTail) }
         if (-not $logText) { throw ('kd.exe wrote no log. Console tail: ' + $consoleTail) }
+        # kd.exe exits normally and writes a log when the file is not a dump it can read;
+        # without this check, that run would look like a triage that found nothing.
+        $openError = [regex]::Match($logText, '(?m)^[ \t]*Could not open dump file[^\r\n]*')
+        if ($openError.Success) { throw ('kd.exe could not open the dump: {0} Log: {1}' -f $openError.Value.Trim(), $logFull) }
 
         $triage = Get-DumpTriageFromLog -Text $logText
         if (-not $triage.bugcheckCode) { Add-Caveat 'No bug check code was found in the log; the dump may not be a kernel dump, or kd.exe stopped early.' }

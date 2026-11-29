@@ -27,6 +27,9 @@
         Invoke-DumpTriage -SelfTest
       - dot-source probes to unit-test their helper functions, with stand-in functions
         in place of AccessChk and of the NtObjectManager cmdlets
+      - run Get-EffectiveAccess and Invoke-DumpTriage in this process with stand-in
+        functions in place of Get-Module (no NtObjectManager) and of the Start-Process
+        call that starts kd.exe
       - start cmd.exe once, to check that a quoted trigger command line reaches the
         program unchanged
 
@@ -581,6 +584,13 @@ Invoke-TestCase 'Invoke-ProcmonCapture -DryRun starts nothing and reports readin
     $document = Assert-Envelope (Invoke-Probe 'Invoke-ProcmonCapture' @('-DryRun')) 'Invoke-ProcmonCapture' $true
     Assert-Equal 'dry-run' $document.summary.mode 'mode'
     Assert-True ($document.summary.PSObject.Properties.Name -contains 'ready') 'ready field'
+    # Without -ProcmonPath, only the fixed folder under Program Files is looked at.
+    $procmonPath = [string]$document.summary.procmonPath
+    if ($procmonPath) {
+        Assert-True ($procmonPath -match '\\Sysinternals\\Procmon(64)?\.exe$') ('procmonPath: ' + $procmonPath)
+    } else {
+        Assert-True (@($document.summary.caveats | Where-Object { $_ -match '\\Sysinternals\.' -and $_ -match 'downloads/procmon' }).Count -eq 1) 'the caveat names the default folder and the download page'
+    }
 }
 
 Invoke-TestCase 'Invoke-ProcmonCapture runs as -DryRun without a mode and needs -Capture to capture' {
@@ -810,6 +820,22 @@ Invoke-TestCase 'Get-EffectiveAccess reads NtObjectManager results, with stand-i
     }
 }
 
+Invoke-TestCase 'Get-EffectiveAccess fails when it would check only NtObjectManager categories without the module' {
+    & {
+        # The probe runs in a child scope of this block, so this stand-in takes the place
+        # of Get-Module there and finds no NtObjectManager, whether or not it is installed.
+        function Get-Module {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'A stand-in that exists only inside this test block.')]
+            param()
+        }
+        $document = & (Join-Path $probeDirectory 'Get-EffectiveAccess.ps1') -NamedPipe | ConvertFrom-Json
+        Assert-Equal 1 $LASTEXITCODE 'LASTEXITCODE'
+        Assert-Equal $false $document.ok 'ok: nothing was checked'
+        Assert-True ($document.error -match 'Install-Module NtObjectManager -Scope AllUsers') ('error: ' + $document.error)
+        Assert-Equal 0 @($document.data).Count 'data'
+    }
+}
+
 Invoke-TestCase 'external tools are not taken from PATH in an elevated session' {
     & {
         . (Join-Path $probeDirectory 'Get-EffectiveAccess.ps1')
@@ -1010,6 +1036,44 @@ Invoke-TestCase 'Invoke-DumpTriage input validation' {
     $null = Assert-Envelope (Invoke-Probe 'Invoke-DumpTriage' @('-Dump', $peFixture, '-Module', 'x; .shell')) 'Invoke-DumpTriage' $false
     $document = Assert-Envelope (Invoke-Probe 'Invoke-DumpTriage' @('-Dump', $peFixture, '-SymbolPath', 'C:\Symbols', '-UseMicrosoftSymbolServer')) 'Invoke-DumpTriage' $false
     Assert-True ($document.error -match 'only one of') ('error: ' + $document.error)
+}
+
+Invoke-TestCase 'Invoke-DumpTriage fails when kd.exe cannot open the dump, with a stand-in for kd.exe' {
+    & {
+        # The probe runs in a child scope of this block, so this stand-in takes the place
+        # of the Start-Process call that starts kd.exe. Like kd.exe, it writes the log
+        # named by -LogPath, and it returns a process that has already exited.
+        $standInKd = @{ LogPath = $null; LogText = $null }
+        function Start-Process {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'A stand-in that exists only inside this test block.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'A stand-in that exists only inside this test block.')]
+            param()
+            [System.IO.File]::WriteAllText($standInKd.LogPath, $standInKd.LogText)
+            $exited = New-Object psobject
+            $exited | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { $true }
+            $exited | Add-Member -MemberType ScriptMethod -Name Kill -Value { }
+            return $exited
+        }
+        $probe = Join-Path $probeDirectory 'Invoke-DumpTriage.ps1'
+        # What kd.exe writes for a file that is not a dump.
+        $standInKd.LogPath = Join-Path $workDirectory 'kd-open-error.log'
+        $standInKd.LogText = (@(('Loading Dump File [{0}]' -f $textFixture), ('Could not open dump file [{0}], Win32 error 0n87' -f $textFixture), '    "The parameter is incorrect."') -join "`r`n")
+        $document = & $probe -Dump $textFixture -KdPath $peFixture -LogPath $standInKd.LogPath -SymbolPath $workDirectory | ConvertFrom-Json
+        Assert-Equal 1 $LASTEXITCODE ('LASTEXITCODE (ok: {0}, error: {1}, caveats: {2})' -f $document.ok, $document.error, (@($document.summary.caveats) -join ' | '))
+        Assert-Equal $false $document.ok 'ok'
+        Assert-True ($document.error -match 'could not open the dump: Could not open dump file') ('error: ' + $document.error)
+        Assert-True ($document.error.Contains($standInKd.LogPath)) ('the error names the log: ' + $document.error)
+        Assert-Equal 0 @($document.data).Count 'data'
+        Assert-True (Test-Path -LiteralPath $standInKd.LogPath) 'the log is kept'
+        # A log with a bug check is still a result.
+        $standInKd.LogPath = Join-Path $workDirectory 'kd-bugcheck.log'
+        $standInKd.LogText = (@('Bugcheck code 0000001E', 'MODULE_NAME: sampledrv') -join "`r`n")
+        $document = & $probe -Dump $textFixture -KdPath $peFixture -LogPath $standInKd.LogPath -SymbolPath $workDirectory | ConvertFrom-Json
+        Assert-Equal 0 $LASTEXITCODE 'LASTEXITCODE with a bug check'
+        Assert-Equal $true $document.ok ('ok with a bug check (error: {0})' -f $document.error)
+        Assert-Equal '0x1E' $document.summary.bugcheckCode 'bugcheckCode'
+        Assert-Equal 'sampledrv' $document.summary.faultingModule 'faultingModule'
+    }
 }
 #endregion
 

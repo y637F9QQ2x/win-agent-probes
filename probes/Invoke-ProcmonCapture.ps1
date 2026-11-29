@@ -53,8 +53,9 @@
     Add the User and Integrity columns in the configuration to get the user and
     integrity fields.
 
-    In an elevated session, Process Monitor is started only from -ProcmonPath: PATH is
-    not searched, because it can include folders that a standard user can write.
+    In an elevated session, Process Monitor is started only from -ProcmonPath or from
+    %ProgramFiles%\Sysinternals, which only administrators can change: PATH is not
+    searched, because it can include folders that a standard user can write.
 
     Elevation: required for -Capture. Not required for -ParseCsv and -DryRun.
 
@@ -115,7 +116,8 @@
     Report readiness only.
 
 .PARAMETER ProcmonPath
-    Path to Procmon64.exe or Procmon.exe. Required for -Capture, which runs elevated.
+    Path to Procmon64.exe or Procmon.exe. Default: Procmon64.exe, then Procmon.exe, in
+    %ProgramFiles%\Sysinternals. PATH is not searched, because -Capture runs elevated.
 
 .PARAMETER SummaryOnly
     Return the summary with an empty data array.
@@ -566,6 +568,11 @@ $csvPath = $null
 $artifactsOwned = $false
 $runDirectory = $null
 $procmonNames = @('Procmon64.exe', 'Procmon.exe')
+# Like kd.exe in Invoke-DumpTriage, Process Monitor is also looked for at a fixed path
+# under Program Files, which only administrators can change.
+$sysinternalsDirectory = Join-Path ([System.Environment]::GetFolderPath('ProgramFiles')) 'Sysinternals'
+$procmonFixedPaths = @((Join-Path $sysinternalsDirectory 'Procmon64.exe'), (Join-Path $sysinternalsDirectory 'Procmon.exe'))
+$procmonDownload = ' Download: https://learn.microsoft.com/sysinternals/downloads/procmon'
 
 try {
     if ($operations.Count -eq 0) { throw '-Operation must name at least one operation, or *.' }
@@ -618,11 +625,11 @@ try {
             if (-not [System.IO.Directory]::Exists($backingDirectory)) { throw ('The directory of -BackingFile does not exist: {0}. Create it first; this tool does not create it, so that a capture leaves no directory behind.' -f $backingDirectory) }
         }
         if (-not $elevatedNow) { throw 'Capture mode needs elevation (Process Monitor loads a kernel driver). Run from an elevated prompt, or use -ParseCsv / -DryRun.' }
-        $tool = Resolve-ExternalTool -Explicit $ProcmonPath -Names $procmonNames -FixedPaths @() -Elevated $true
+        $tool = Resolve-ExternalTool -Explicit $ProcmonPath -Names $procmonNames -FixedPaths $procmonFixedPaths -Elevated $true
         $procmonExe = $tool.Path
         if (-not $procmonExe) {
             if ($ProcmonPath) { throw ('-ProcmonPath not found: ' + $ProcmonPath) }
-            throw 'Pass -ProcmonPath with the full path of Procmon64.exe, in a folder that only administrators can change. A capture runs elevated, and in an elevated session this tool does not take a program from PATH, because PATH can include folders that a standard user can write.'
+            throw (('Process Monitor was not found in {0}. Install it there, or pass -ProcmonPath with the full path of Procmon64.exe in another folder that only administrators can change. A capture runs elevated, and in an elevated session this tool does not take a program from PATH, because PATH can include folders that a standard user can write.' -f $sysinternalsDirectory) + $procmonDownload)
         }
         $others = @(Get-OtherProcmonInstance)
         if ($others.Count -gt 0) {
@@ -704,7 +711,7 @@ try {
         }
     } else {
         if (-not $DryRun) { Add-Caveat 'No mode was given, so the tool ran as -DryRun. Pass -Capture to capture.' }
-        $tool = Resolve-ExternalTool -Explicit $ProcmonPath -Names $procmonNames -FixedPaths @() -Elevated $true
+        $tool = Resolve-ExternalTool -Explicit $ProcmonPath -Names $procmonNames -FixedPaths $procmonFixedPaths -Elevated $true
         $procmonExe = $tool.Path
         if (-not $procmonExe) {
             if ($ProcmonPath) {
@@ -715,7 +722,7 @@ try {
                     $onPath = (Resolve-ExternalTool -Explicit '' -Names $procmonNames -FixedPaths @() -Elevated $false).Path
                     if ($onPath) { $hint = (' Process Monitor is on PATH at {0}.' -f $onPath) }
                 }
-                Add-Caveat ('A capture runs elevated and does not take Process Monitor from PATH: pass -ProcmonPath.' + $hint)
+                Add-Caveat (('Process Monitor was not found in {0}. A capture runs elevated and does not take Process Monitor from PATH: install it in {0} or pass -ProcmonPath.' -f $sysinternalsDirectory) + $hint + $procmonDownload)
             }
         }
         $others = @(Get-OtherProcmonInstance)

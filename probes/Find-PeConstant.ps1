@@ -460,7 +460,7 @@ $summary = $null
 $rows = New-Object 'System.Collections.Generic.List[object]'
 
 try {
-    if ([string]::IsNullOrWhiteSpace($Path)) { throw '-Path is required (a file or a directory).' }
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw '-Path is required (a file or a directory). Run with -Help for the parameters and examples.' }
     if (-not (Test-Path -LiteralPath $Path)) { throw ('-Path not found: {0}' -f $Path) }
     if ($Context -lt 0 -or $MaxHitsPerFile -lt 1 -or $MaxRows -lt 1 -or $MaxFiles -lt 1 -or $MaxFileMB -lt 1) {
         throw '-Context must be 0 or more; -MaxHitsPerFile, -MaxRows, -MaxFiles and -MaxFileMB must be 1 or more.'

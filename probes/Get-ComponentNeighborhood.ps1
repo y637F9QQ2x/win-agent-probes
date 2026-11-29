@@ -559,7 +559,7 @@ $rows = New-Object 'System.Collections.Generic.List[object]'
 $baseModules = '^(ntdll|kernel32|kernelbase|user32|win32u|gdi32|gdi32full|advapi32|sechost|msvcrt|msvcp_win|ucrtbase|combase|ole32|oleaut32|rpcrt4|bcrypt|bcryptprimitives|crypt32|wintrust|shcore|shlwapi|imm32|clbcatq|cfgmgr32|ws2_32|cryptbase|sspicli|kernel\.appcore|powrprof|umpdc|profapi|msasn1|wldp)\.dll$'
 
 try {
-    if ([string]::IsNullOrWhiteSpace($Component)) { throw '-Component is required: a file path, or a file name in -SearchRoot.' }
+    if ([string]::IsNullOrWhiteSpace($Component)) { throw '-Component is required: a file path, or a file name in -SearchRoot. Run with -Help for the parameters and examples.' }
     if ($MaxDependents -lt 1 -or $MaxFileMB -lt 1 -or $MaxRows -lt 1) { throw '-MaxDependents, -MaxFileMB and -MaxRows must be 1 or more.' }
     $targetPath = Resolve-ComponentPath -Name $Component -Root $SearchRoot
     if (-not $targetPath) { throw ('Could not resolve -Component "{0}" to a file (a bare name is looked up in "{1}"). Pass a full path.' -f $Component, $SearchRoot) }

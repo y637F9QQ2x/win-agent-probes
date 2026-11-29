@@ -15,6 +15,7 @@ the intended place.
 
 ## Contents
 
+- [Quick start](#quick-start)
 - [Probes](#probes)
 - [Requirements](#requirements)
 - [Install](#install)
@@ -25,6 +26,62 @@ the intended place.
 - [Tests](#tests)
 - [Related projects](#related-projects)
 - [Credits and license](#credits-and-license)
+
+## Quick start
+
+Clone the repository, then allow the unsigned scripts for this PowerShell process only:
+
+```powershell
+git clone https://github.com/y637F9QQ2x/win-agent-probes.git
+cd win-agent-probes
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+These three runs need no external tool and no elevation, and they change nothing on the
+system:
+
+```powershell
+.\probes\Find-PeConstant.ps1 -Path C:\Windows\System32\ntdll.dll -Constant '0xC0000022' -SummaryOnly
+.\probes\Invoke-DumpTriage.ps1 -SelfTest -SummaryOnly
+.\probes\Get-PrivilegedSurfaceMap.ps1 -SkipProcesses -OnlyPrivileged -SummaryOnly
+```
+
+Each one prints one JSON document. The first one prints this (shortened; `host` and
+`principal` are those of your machine):
+
+```text
+{
+  "tool": "Find-PeConstant",
+  "schemaVersion": 1,
+  "host": "LAB-VM",
+  "principal": "LAB-VM\\analyst",
+  "elevated": false,
+  ...
+  "ok": true,
+  "error": null,
+  "summary": {
+    "needle": "22 00 00 C0",
+    ...
+    "hitFiles": [ "C:\\Windows\\System32\\ntdll.dll" ],
+    "totalHits": 18,
+    "truncated": false,
+    "caveats": [ "data[] is empty because -SummaryOnly was set; 18 row(s) were left out." ]
+  },
+  "data": [ ]
+}
+```
+
+Find-PeConstant, Find-CapabilityString, Get-ComponentNeighborhood and
+Get-PrivilegedSurfaceMap need no external tool. The third run leaves processes out
+because, without NtObjectManager, the process listing calls `Win32_Process.GetOwner` for
+each process, which took about a minute on a machine with about 300 processes. The
+capture probes start nothing with `-DryRun` and report whether a capture could start;
+`-SelfTest` checks the parser of Invoke-DumpTriage without kd.exe. [Install](#install)
+shows how to add the external tools.
+
+Without git, download
+[main.zip](https://github.com/y637F9QQ2x/win-agent-probes/archive/refs/heads/main.zip),
+read the scripts, then remove the downloaded-file mark with `Unblock-File`.
 
 ## Probes
 
@@ -51,9 +108,9 @@ help.
   10, Windows Server and ARM64 were not tested.
 - Optional external tools, installed by you:
   - [Sysinternals AccessChk](https://learn.microsoft.com/sysinternals/downloads/accesschk)
-    for Get-EffectiveAccess (`-AccessChkPath`)
+    for Get-EffectiveAccess (`-AccessChkPath`, default `%ProgramFiles%\Sysinternals`)
   - [Sysinternals Process Monitor](https://learn.microsoft.com/sysinternals/downloads/procmon)
-    for Invoke-ProcmonCapture (`-ProcmonPath`)
+    for Invoke-ProcmonCapture (`-ProcmonPath`, default `%ProgramFiles%\Sysinternals`)
   - the [NtObjectManager](https://www.powershellgallery.com/packages/NtObjectManager)
     module for token details in Get-PrivilegedSurfaceMap and the token categories of
     Get-EffectiveAccess
@@ -67,17 +124,40 @@ help.
 
 ## Install
 
-There is nothing to install. Copy the `probes` directory to the machine. Each probe is a
-single file with no dependency on the other files, so you can also copy only the probes
-that you need. Code that several probes need (the envelope helpers, argument quoting,
-file reading, the lookup of external tools) is therefore copied into each of them; the
-tests check that every copy of a shared function is identical.
+There is nothing to install. Clone the repository as in [Quick start](#quick-start), or
+copy the `probes` directory to the machine. Each probe is a single file with no
+dependency on the other files, so you can also copy only the probes that you need. Code
+that several probes need (the envelope helpers, argument quoting, file reading, the
+lookup of external tools) is therefore copied into each of them; the tests check that
+every copy of a shared function is identical.
 
 The scripts are not signed. If the execution policy blocks them, start PowerShell with
 `-ExecutionPolicy Bypass`, or run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy
 Bypass` in an open prompt. Both change the policy for that one process only. You can
 also sign the scripts with your own certificate. If you downloaded a ZIP file, read the
 scripts first, then remove the downloaded-file mark with `Unblock-File`.
+
+Install AccessChk and Process Monitor for elevated use, from an elevated prompt. The files
+go straight into `%ProgramFiles%\Sysinternals`, which only administrators can change, and
+no file passes through your TEMP directory:
+
+```powershell
+$dir = Join-Path $env:ProgramFiles 'Sysinternals'
+New-Item -ItemType Directory -Force $dir | Out-Null
+foreach ($zip in 'AccessChk.zip', 'ProcessMonitor.zip') {
+    $file = Join-Path $dir $zip
+    Invoke-WebRequest "https://download.sysinternals.com/files/$zip" -OutFile $file -UseBasicParsing
+    Expand-Archive $file -DestinationPath $dir -Force
+    Remove-Item $file
+}
+Get-AuthenticodeSignature (Join-Path $dir 'accesschk64.exe'), (Join-Path $dir 'Procmon64.exe') | Format-Table Status, Path
+```
+
+Check that both files show `Valid`. Get-EffectiveAccess and Invoke-ProcmonCapture look
+in this folder by default, elevated or not, so `-AccessChkPath` and `-ProcmonPath` are
+needed only for a copy somewhere else. winget (`Microsoft.Sysinternals.Suite`,
+`Microsoft.Sysinternals.ProcessMonitor`) installs into your profile unless you pass
+`--scope machine`; do not pass a user-profile copy to an elevated probe.
 
 Install NtObjectManager from an elevated prompt for all users:
 
@@ -200,13 +280,15 @@ was not measured for this release. A consumer with a size budget can ask for
   partial results without elevation, and say so in `caveats`.
 - **Programs and modules.** In an elevated session the probes do not start a program that
   they find through PATH, because PATH can include folders that a standard user can
-  write, such as the WindowsApps and WinGet Links folders in the user profile. Pass
-  `-AccessChkPath` or `-ProcmonPath`, with a file in a folder that only administrators
-  can change; kd.exe is also taken from the Debugging Tools directories under Program
-  Files. cmd.exe and logman.exe are started from System32 by full path. An elevated probe
-  imports NtObjectManager only from `$PSHOME` or Program Files. The probes do not
-  change how PowerShell loads its own modules (CimCmdlets, ScheduledTasks): in an
-  elevated session, PSModulePath still includes the Modules folder in your Documents.
+  write, such as the WindowsApps and WinGet Links folders in the user profile. They take
+  AccessChk and Process Monitor from `%ProgramFiles%\Sysinternals` and kd.exe from the
+  Debugging Tools directories under Program Files, which only administrators can change;
+  for a copy somewhere else, pass `-AccessChkPath`, `-ProcmonPath` or `-KdPath` with a
+  file in a folder that only administrators can change. cmd.exe and logman.exe are
+  started from System32 by full path. An elevated probe imports NtObjectManager only
+  from `$PSHOME` or Program Files. The probes do not change how PowerShell loads its own
+  modules (CimCmdlets, ScheduledTasks): in an elevated session, PSModulePath still
+  includes the Modules folder in your Documents.
 - **Commands that you pass.** `-TriggerCommand` (Invoke-ProcmonCapture,
   Invoke-RpcEtwSniffer) is run by `cmd.exe /d /s /c` with the token of the probe, which
   is elevated for a Process Monitor capture. Treat it like a command typed into an
@@ -293,21 +375,23 @@ a different syntax, so the tests are plain PowerShell. They parse every script, 
 repository hygiene (ASCII-only files, the license lines, an identical helper block in
 every probe, identical copies of shared functions, help for every parameter, help that
 Get-Help can read, valid parameter names in all examples), run each probe with `-Help`,
-run the probes on generated fixtures and on their input-validation paths, and test the
-helper functions with stand-ins for AccessChk and the NtObjectManager cmdlets. They need
+run the probes on generated fixtures and on their input-validation paths, test the
+helper functions with stand-ins for AccessChk and the NtObjectManager cmdlets, and run
+Get-EffectiveAccess and Invoke-DumpTriage with stand-ins for a missing NtObjectManager
+and for kd.exe. They need
 no elevation and no network. Apart from the PowerShell child processes that run the
 probes, they start cmd.exe once (to check how a quoted trigger command arrives), and the
 only process whose module list they read is their own. The exit code is the number of
 failed tests.
 
-On 2026-11-18, on Windows 11 x64, all 60 tests passed under Windows PowerShell
+On 2026-11-29, on Windows 11 x64, all 62 tests passed under Windows PowerShell
 5.1.26100.9818 and under PowerShell 7.7.0, in a session without elevation.
 
 [tools/Invoke-Lint.ps1](tools/Invoke-Lint.ps1) runs PSScriptAnalyzer with
 [PSScriptAnalyzerSettings.psd1](PSScriptAnalyzerSettings.psd1) when the module is
 installed (`Install-Module PSScriptAnalyzer -Scope CurrentUser`); `-RequiredVersion`
-selects one installed version. On 2026-11-18, with PSScriptAnalyzer 1.25.0, it reported
-no Error or Warning finding under both shells. It lists 236 Information findings
+selects one installed version. On 2026-11-29, with PSScriptAnalyzer 1.25.0, it reported
+no Error or Warning finding under both shells. It lists 246 Information findings
 (PSAvoidUsingPositionalParameters, all in tests/Invoke-Tests.ps1), which do not make it
 fail.
 
@@ -319,6 +403,9 @@ Actions. Its first run, on 2026-11-18, passed all three jobs.
 
 Other repositories by the same author:
 
+- [windows-research-suite](https://github.com/y637F9QQ2x/windows-research-suite): these
+  probes and their sibling tools in one clone (git submodules), with a guide to which
+  tool fits which task.
 - [binja-agent-mcp](https://github.com/y637F9QQ2x/binja-agent-mcp): an MCP server for
   Binary Ninja, built for LLM agents.
 - [windbg-hyperv-mcp](https://github.com/y637F9QQ2x/windbg-hyperv-mcp): an MCP server for
@@ -329,6 +416,9 @@ Other repositories by the same author:
 - [winremote-session-ext](https://github.com/y637F9QQ2x/winremote-session-ext): an
   extension for winremote-mcp that reports the Windows logon session the server runs in
   and restricts how its HTTP endpoint can be exposed.
+- [agent-root-lock](https://github.com/y637F9QQ2x/agent-root-lock): a PowerShell script
+  that adds one NTFS deny entry to a repository root, so that an AI coding agent cannot
+  create files or folders directly in it.
 
 The author's blog: [y637f9qq2x.com](https://y637f9qq2x.com).
 

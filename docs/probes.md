@@ -30,9 +30,13 @@ access at all). It is a scriptable front end for two existing access-check tools
 | NtObjectManager `Get-Accessible*` cmdlets | `-NamedPipe`, `-Device`, `-AlpcPort`, `-ObjectDirectory` | the token of the current process, or of `-ProcessId` |
 
 **Requirements.** `accesschk64.exe` or `accesschk.exe` for the AccessChk categories:
-on PATH when the session is not elevated, otherwise `-AccessChkPath`. The NtObjectManager
-module for the others; in an elevated session it is imported only from the PowerShell
-installation directory (`$PSHOME`) or from Program Files. Elevation is not required for
+`-AccessChkPath` when it is given; otherwise PATH, only when the session is not
+elevated, and then `%ProgramFiles%\Sysinternals`, which only administrators can change.
+The NtObjectManager module for the others; in an elevated session it is imported only
+from the PowerShell installation directory (`$PSHOME`) or from Program Files. When only
+NtObjectManager categories are given and the module cannot be used, `ok` is false and
+`error` gives the `Install-Module` command; with AccessChk categories as well, a caveat
+says that the NtObjectManager categories were skipped. Elevation is not required for
 objects whose security descriptor the current user can read; run elevated for complete
 `-Service` and `-Process` results.
 
@@ -92,7 +96,7 @@ all of them).
 | `-IncludeReadOnly` | Also return rows without write-type access. |
 | `-IncludeSddl` | Add the SDDL of file, directory and registry rows (`Get-Acl`). |
 | `-MaxRows` | Row cap, default 5000. |
-| `-AccessChkPath` | Path of AccessChk. Required in an elevated session. |
+| `-AccessChkPath` | Path of AccessChk. Default: PATH (not in an elevated session), then `%ProgramFiles%\Sysinternals`. |
 
 **summary:** `principal`, `accessChk`, `ntObjectManager` (module version),
 `objectsChecked`, `rowsReturned`, `writableRows`, `rowsFilteredReadOnly`, `rowsDropped`,
@@ -254,10 +258,11 @@ Without `-Capture` the probe changes nothing. Parameters that apply only to a ca
 (`-TriggerCommand`, `-DurationSeconds`, `-BackingFile` and others) are rejected without
 `-Capture`.
 
-**Requirements.** Sysinternals Process Monitor (`Procmon64.exe` or `Procmon.exe`), passed
-with `-ProcmonPath`. A capture runs elevated, and in an elevated session the probe does
-not take a program from PATH. A capture needs an interactive desktop session; captures
-over SSH, WinRM or from a scheduled task have not been tested.
+**Requirements.** Sysinternals Process Monitor (`Procmon64.exe` or `Procmon.exe`) in
+`%ProgramFiles%\Sysinternals`, which only administrators can change, or passed with
+`-ProcmonPath`. A capture runs elevated, and in an elevated session the probe does not
+take a program from PATH. A capture needs an interactive desktop session; captures over
+SSH, WinRM or from a scheduled task have not been tested.
 
 **State changes (`-Capture` only).**
 
@@ -312,7 +317,7 @@ the command line of a new process and the registry data that a process reads or 
 | `-KeepArtifacts` | Keep the `.pml` and `.csv` files. |
 | `-ParseCsv` | Parse this CSV instead of capturing. |
 | `-DryRun` | Report readiness only. |
-| `-ProcmonPath` | Path of Process Monitor. Required for `-Capture`. |
+| `-ProcmonPath` | Path of Process Monitor. Default: `Procmon64.exe`, then `Procmon.exe`, in `%ProgramFiles%\Sysinternals`. |
 
 **summary:** `mode`, `procmonPath`, `totalEvents`, `keptEvents`, `truncated`,
 `distinctPaths`, `distinctProcesses`, `byOperation`, `triggerExitCode`, `artifacts`.
@@ -560,7 +565,9 @@ SYSTEM, when elevated; under the temporary directory of the user otherwise) or t
 check arguments are hex strings such as `0xFFFFFFFFC0000005`, without the backtick that
 kd.exe prints inside 64-bit values. `symbolWarnings` counts lines that report missing or
 unverified symbols. `data` holds the `KEY: value` lines of the log (first occurrence of
-each key), up to `-MaxRows`.
+each key), up to `-MaxRows`. When the log has a `Could not open dump file` line (kd.exe
+writes it for a file that is not a dump it can read), `ok` is false, and `error` quotes
+that line and names the log.
 
 `-Module` is checked against `^[A-Za-z0-9_.-]{1,64}$`, so it cannot add debugger commands.
 

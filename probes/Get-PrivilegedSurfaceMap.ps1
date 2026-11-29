@@ -777,7 +777,7 @@ try {
             $tokenSource = 'NtObjectManager'
         }
         if ($tokenSource -ne 'NtObjectManager') {
-            Add-Caveat 'NtObjectManager is not available: process integrity level, protection and privileges are null; the account comes from Win32_Process.GetOwner and GetOwnerSid.'
+            Add-Caveat 'NtObjectManager is not available: process integrity level, protection and privileges are null; the account comes from Win32_Process.GetOwner and GetOwnerSid. Install it from an elevated prompt with: Install-Module NtObjectManager -Scope AllUsers'
         }
     }
 
