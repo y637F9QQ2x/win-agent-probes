@@ -313,7 +313,7 @@ fail.
 
 [.github/workflows/tests.yml](.github/workflows/tests.yml) runs the same tests under both
 shells, and the lint with PSScriptAnalyzer 1.25.0, on the windows-latest runner of GitHub
-Actions.
+Actions. Its first run, on 2026-11-18, passed all three jobs.
 
 ## Related projects
 
